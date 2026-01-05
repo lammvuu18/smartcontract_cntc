@@ -1,102 +1,115 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-contract Escrow {
-    // Trạng thái giao dịch
-    enum Status {
-        Created,
-        Accepted,
-        Shipped,
-        Completed,
+/**
+ * Smart Contract mô phỏng giao dịch VAY – CHO VAY trên blockchain
+ * - Borrower (người vay) và Lender (người cho vay) tương tác thông qua ví blockchain
+ * - Smart contract chỉ xử lý tài sản số (ETH/token)
+ * - Việc quy đổi sang VND được thực hiện ngoài blockchain (off-chain)
+ */
+contract LoanEscrow {
+
+    /**
+     * Trạng thái của một khoản vay
+     */
+    enum LoanStatus {
+        Requested,   // Người vay tạo yêu cầu vay
+        Approved,    // Người cho vay chấp nhận khoản vay
+        Disbursed,   // Người cho vay đã giải ngân
+        Completed,   // Người vay xác nhận đã nhận tiền
         Cancelled
     }
 
-    // Thông tin 1 giao dịch
-    struct Deal {
-        address buyer;
-        address seller;
-        uint256 amount;
-        Status status;
+    /**
+     * Thông tin của một khoản vay
+     */
+    struct Loan {
+        address borrower;   // Người vay (ví blockchain)
+        address lender;     // Người cho vay (ví blockchain)
+        uint256 amount;     // Số token (ETH) được vay trên blockchain
+        LoanStatus status;  // Trạng thái khoản vay
     }
 
-    uint256 public dealCount;
-    mapping(uint256 => Deal) public deals; //mỗi dealcount là 1 giao dịch 
+    uint256 public loanCount;
+    mapping(uint256 => Loan) public loans; 
+    // Mỗi loanCount tương ứng với một khoản vay
 
     /**
-     * Buyer tạo giao dịch và gửi ETH vào contract
-     external: gọi từ bên ngoài 
-     payable: cho phép gửi eth, nếu ko có payable thì ko nhận tiền đc 
+     * Borrower tạo yêu cầu vay và gửi giao dịch lên blockchain
+     * external: hàm được gọi từ bên ngoài contract
+     * payable: cho phép gửi ETH (token) vào smart contract
      */
-     
-    function createDeal(address _seller) external payable {
-        // 1. Kiểm tra có gửi tiền không
-        require(msg.value > 0, "Must send ETH");
+    function requestLoan(address _lender) external payable {
+        // Người vay phải gửi một lượng token > 0
+        require(msg.value > 0, "Must send token amount");
 
-        // 2. Tăng ID giao dịch
-        dealCount++;
+        // Tăng ID khoản vay
+        loanCount++;
 
-        // 3. Lưu giao dịch vào mapping
-        deals[dealCount] = Deal({
-            buyer: msg.sender, //msg.sender: là sender (ng gọi hàm)
-            seller: _seller,
-            amount: msg.value, //msg.value: số eth buyer gửi vào 
-            status: Status.Created
+        // Lưu thông tin khoản vay
+        loans[loanCount] = Loan({
+            borrower: msg.sender,   // msg.sender là người vay
+            lender: _lender,        // người cho vay
+            amount: msg.value,      // số token vay (ETH)
+            status: LoanStatus.Requested
         });
     }
 
     /**
-     * Seller chấp nhận giao dịch
+     * Lender chấp nhận khoản vay
+     * Chỉ người cho vay được chỉ định mới có quyền gọi hàm này
      */
-    function acceptDeal(uint256 _dealId) external {
-        Deal storage deal = deals[_dealId];
+    function approveLoan(uint256 _loanId) external {
+        Loan storage loan = loans[_loanId];
 
-        // 1. Giao dịch phải tồn tại
-        require(deal.amount > 0, "Deal does not exist");
+        // Khoản vay phải tồn tại
+        require(loan.amount > 0, "Loan does not exist");
 
-        // 2. Chỉ seller mới được gọi
-        require(msg.sender == deal.seller, "Only seller can accept");
+        // Chỉ lender mới được gọi
+        require(msg.sender == loan.lender, "Only lender can approve");
 
-        // 3. Trạng thái phải là Created
-        require(deal.status == Status.Created, "Invalid deal status");
-
-        // 4. Cập nhật trạng thái
-        deal.status = Status.Accepted;
-    }
-
-    /**
-     * Seller báo đã giao hàng
-     */
-    function markShipped(uint256 _dealId) external {
-        Deal storage deal = deals[_dealId];
-
-        // Chỉ seller mới được gọi
-        require(msg.sender == deal.seller, "Only seller can mark shipped");
-
-        // Phải ở trạng thái Accepted
-        require(deal.status == Status.Accepted, "Deal not accepted");
-
-        deal.status = Status.Shipped;
-    }
-
-    /**
-     * Buyer xác nhận nhận hàng -> giải ngân tiền cho seller
-     */
-    function confirmReceived(uint256 _dealId) external {
-        Deal storage deal = deals[_dealId];
-
-        // Chỉ buyer mới được gọi
-        require(msg.sender == deal.buyer, "Only buyer can confirm");
-
-        // Phải ở trạng thái Shipped
-        require(deal.status == Status.Shipped, "Deal not shipped");
+        // Trạng thái phải là Requested
+        require(loan.status == LoanStatus.Requested, "Invalid loan status");
 
         // Cập nhật trạng thái
-        deal.status = Status.Completed;
-
-        // Chuyển tiền cho seller
-        (bool success, ) = payable(deal.seller).call{value: deal.amount}("");
-        require(success, "Transfer failed");
-
+        loan.status = LoanStatus.Approved;
     }
 
+    /**
+     * Lender thực hiện giải ngân khoản vay trên blockchain
+     * (về mặt logic: xác nhận đã sẵn sàng giải ngân)
+     */
+    function disburseLoan(uint256 _loanId) external {
+        Loan storage loan = loans[_loanId];
+
+        // Chỉ lender mới được gọi
+        require(msg.sender == loan.lender, "Only lender can disburse");
+
+        // Phải ở trạng thái Approved
+        require(loan.status == LoanStatus.Approved, "Loan not approved");
+
+        loan.status = LoanStatus.Disbursed;
+    }
+
+    /**
+     * Borrower xác nhận đã nhận tiền vay
+     * Smart contract sẽ chuyển token (ETH) cho lender theo logic đã thỏa thuận
+     */
+    function confirmDisbursement(uint256 _loanId) external {
+        Loan storage loan = loans[_loanId];
+
+        // Chỉ borrower mới được gọi
+        require(msg.sender == loan.borrower, "Only borrower can confirm");
+
+        // Phải ở trạng thái Disbursed
+        require(loan.status == LoanStatus.Disbursed, "Loan not disbursed");
+
+        // Cập nhật trạng thái hoàn tất
+        loan.status = LoanStatus.Completed;
+
+        // Chuyển token (ETH) cho lender
+        // Lưu ý: đây là giao dịch on-chain, quy đổi sang VND thực hiện off-chain
+        (bool success, ) = payable(loan.lender).call{value: loan.amount}("");
+        require(success, "Transfer failed");
+    }
 }
